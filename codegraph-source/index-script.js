@@ -47,7 +47,14 @@
 
 
 
-const $=id=>document.getElementById(id),cv=$('map'),ctx=cv.getContext('2d'),W=1200,H=468;
+
+
+
+
+
+const $=id=>document.getElementById(id),cv=$('map'),ctx=cv.getContext('2d');
+let W=1200,H=468;
+const MAX_ROUNDS=300;
 const COLORS=['#4ce3c1','#ff7966','#ffca60','#ad95ff','#6baaff','#fa90d1'];
 let G,sel=-1,runId=0,view='home',speed=260,notice='',zoom=1,px=0,py=0,points=[],last='',timer;
 // Natural Earth 1:110m, public domain. Precomputed territory raster and sea links.
@@ -59,31 +66,64 @@ const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = rand(i
 // 名称定义跨海航线，双向接入；同名地区间已有陆地边界时不重复添加。
 const SEA_LINKS = [["大洋洲岛屿","澳大利亚北部"],["墨西哥中美与加勒比","北部南美"],["格陵兰","英伦"],["格陵兰","北欧"],["格陵兰","加拿大东部"],["马达加斯加","赞比亚马拉维"],["法国意大利","英伦"],["新西兰","澳大利亚东南部"],["中国东南","菲律宾与印尼"],["伊比利亚","马格里布"],["澳大利亚北部","菲律宾与印尼"],["巴西东北","西非北"],["阿拉斯加","俄罗斯远东北部"]];
 
-/* ============ 加载离线预计算地图 ============ */
-function buildMap() {
-  const data = MAP_DATA;
-  if (data.v !== 1 || data.w !== W || data.h !== H) throw new Error('地图数据版本不匹配');
-  const raw = atob(data.runs), N = W * H, tid = new Int16Array(N), edge = new Uint8Array(N);
-  let pos = 0;
-  for (let i = 0; i < raw.length; i += 3) {
-    const value = raw.charCodeAt(i) - 1, len = raw.charCodeAt(i+1) * 256 + raw.charCodeAt(i+2);
-    if (!len || pos + len > N) throw new Error('地图数据损坏');
-    tid.fill(value, pos, pos + len); pos += len;
-  }
-  if (pos !== N) throw new Error('地图数据不完整');
-  for (let p = 0; p < N; p++) {
-    const a = tid[p], x = p % W;
-    if (a >= 0 && (x === 0 || x === W-1 || p < W || p >= N-W || tid[p+1] !== a || tid[p-1] !== a || tid[p+W] !== a || tid[p-W] !== a)) edge[p] = 1;
-  }
-  const T = data.T.map(t => ({...t, nb: [...t.nb]}));
-  const ids = new Map(T.map((t, i) => [t.name, i]));
-  for (const [from, to] of SEA_LINKS) {
-    const a = ids.get(from), b = ids.get(to);
-    if (a === undefined || b === undefined || a === b) throw new Error('地图海路名称无效');
-    if (!T[a].nb.includes(b)) T[a].nb.push(b);
-    if (!T[b].nb.includes(a)) T[b].nb.push(a);
-  }
-  return { T, tid, edge };
+/* ============ 世界地图数据与可选区域地图 ============ */
+const CONTINENT_DEFS=[
+ {name:'亚洲',bonus:2,ids:[11,12,33,34,35,36,37,38,39,40,41,51,52,53,54,57,58,59,60,61,62,63]},
+ {name:'非洲',bonus:2,ids:[1,2,15,16,17,20,21,28,29,30,31,32,55]},
+ {name:'北美洲',bonus:1,ids:[3,4,5,6,7,8,9,10,19,22]},
+ {name:'南美洲',bonus:1,ids:[13,14,23,24,25,26]},
+ {name:'欧洲',bonus:1,ids:[18,27,42,43,44,45,46,56]},
+ {name:'大洋洲',bonus:1,ids:[0,47,48,49,50]}
+];
+// Crops are in the original 1200×468 raster. They avoid date-line slivers.
+const MAP_CATALOG={
+ world:{name:'世界地图',continent:null,crop:null,bonusSupported:true},
+ asia:{name:'亚洲',continent:'亚洲',crop:[660,0,1199,330],bonusSupported:false},
+ africa:{name:'非洲',continent:'非洲',crop:[520,130,860,459],bonusSupported:false},
+ northAmerica:{name:'北美洲',continent:'北美洲',crop:[10,0,570,270],bonusSupported:false},
+ southAmerica:{name:'南美洲',continent:'南美洲',crop:[310,220,500,467],bonusSupported:false},
+ europe:{name:'欧洲',continent:'欧洲',crop:[500,0,760,180],bonusSupported:false},
+ oceania:{name:'大洋洲',continent:'大洋洲',crop:[930,280,1199,450],bonusSupported:false}
+};
+const MAP_ORDER=['world','asia','africa','northAmerica','southAmerica','europe','oceania'];
+function mapRegionCount(id){return MAP_CATALOG[id]?.continent?CONTINENT_DEFS.find(c=>c.name===MAP_CATALOG[id].continent).ids.length:BASE_WORLD.T.length}
+function mapMaxPlayers(id){return Math.max(2,Math.min(6,mapRegionCount(id)))}
+function mapEdgeMask(tid,w,h){const edge=new Uint8Array(w*h);for(let p=0;p<w*h;p++){const a=tid[p],x=p%w;if(a<0)continue;if(x===0||x===w-1||p<w||p>=w*h-w||tid[p+1]!==a||tid[p-1]!==a||tid[p+w]!==a||tid[p-w]!==a)edge[p]=1}return edge}
+function decodeWorldMap(){
+ const data=MAP_DATA,bw=data.w,bh=data.h,N=bw*bh;
+ if(data.v!==1)throw new Error('地图数据版本不匹配');
+ const raw=atob(data.runs),tid=new Int16Array(N);let pos=0;
+ for(let i=0;i<raw.length;i+=3){const value=raw.charCodeAt(i)-1,len=raw.charCodeAt(i+1)*256+raw.charCodeAt(i+2);if(!len||pos+len>N)throw new Error('地图数据损坏');tid.fill(value,pos,pos+len);pos+=len}
+ if(pos!==N)throw new Error('地图数据不完整');
+ const edge=mapEdgeMask(tid,bw,bh);
+ const T=data.T.map(t=>({...t,nb:[...t.nb]}));
+ const ids=new Map(T.map((t,i)=>[t.name,i]));
+ for(const [from,to] of SEA_LINKS){const a=ids.get(from),b=ids.get(to);if(a===undefined||b===undefined||a===b)throw new Error('地图海路名称无效');if(!T[a].nb.includes(b))T[a].nb.push(b);if(!T[b].nb.includes(a))T[b].nb.push(a)}
+ return {w:bw,h:bh,T,tid,edge};
+}
+const BASE_WORLD=decodeWorldMap();
+{const ids=CONTINENT_DEFS.flatMap(c=>c.ids),T=BASE_WORLD.T;if(T.length!==64||ids.length!==T.length||new Set(ids).size!==T.length||ids.some(i=>!Number.isInteger(i)||i<0||i>=T.length)||new Set(T.map(t=>t.name)).size!==T.length||new Set(CONTINENT_DEFS.map(c=>c.name)).size!==6)throw new Error('大陆领土分配无效')}
+function buildMap(mapId='world'){
+ if(!Object.hasOwn(MAP_CATALOG,mapId))mapId='world';
+ if(mapId==='world')return {w:BASE_WORLD.w,h:BASE_WORLD.h,T:BASE_WORLD.T.map(t=>({...t,nb:[...t.nb]})),tid:BASE_WORLD.tid,edge:BASE_WORLD.edge,ratio:2.05};
+ const meta=MAP_CATALOG[mapId],def=CONTINENT_DEFS.find(c=>c.name===meta.continent);
+ const selected=def.ids,oldSet=new Set(selected),oldToNew=new Map(selected.map((old,i)=>[old,i]));
+ const bw=BASE_WORLD.w,bh=BASE_WORLD.h,[cx0,cy0,cx1,cy1]=meta.crop;
+ let minX=cx1,maxX=cx0,minY=cy1,maxY=cy0;
+ for(let y=cy0;y<=cy1;y++)for(let x=cx0;x<=cx1;x++){
+  if(!oldSet.has(BASE_WORLD.tid[y*bw+x]))continue;
+  if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y;
+ }
+ if(minX>maxX)throw new Error('大洲地图裁剪为空');
+ const pad=6,x0=Math.max(0,minX-pad),y0=Math.max(0,minY-pad),x1=Math.min(bw-1,maxX+pad),y1=Math.min(bh-1,maxY+pad);
+ const w=x1-x0+1,h=y1-y0+1,tid=new Int16Array(w*h).fill(-1);
+ const T=selected.map(old=>{const src=BASE_WORLD.T[old];return {...src,cx:src.cx-x0,cy:src.cy-y0,sx:src.sx-x0,sy:src.sy-y0,n:0,nb:src.nb.filter(j=>oldSet.has(j)).map(j=>oldToNew.get(j))}});
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const oldId=BASE_WORLD.tid[(y+y0)*bw+(x+x0)];if(!oldSet.has(oldId))continue;
+  const ni=oldToNew.get(oldId);tid[y*w+x]=ni;T[ni].n++;
+ }
+ if(T.some(t=>t.n===0))throw new Error('大洲地图裁剪缺失领土');
+ return {w,h,T,tid,edge:mapEdgeMask(tid,w,h),ratio:Math.max(1.25,Math.min(2.05,w/h))};
 }
 
 function addLog(s) {
@@ -92,6 +132,19 @@ function addLog(s) {
 function countOf(pi) { let c = 0; for (const o of G.owner) if (o === pi) c++; return c; }
 function reinfFor(pi) { return Math.max(3, Math.floor(countOf(pi) / 3)); }
 
+function recordSnapshot(){
+ if(!G)return;
+ if(!Array.isArray(G.history))G.history=[];
+ const counts=G.players.map((_,i)=>countOf(i)),troops=G.players.map((_,i)=>G.troops.reduce((sum,v,k)=>sum+(G.owner[k]===i?v:0),0));
+ const snap={round:G.round,counts,troops},last=G.history.at(-1);
+ if(last&&last.round===snap.round)G.history[G.history.length-1]=snap;else G.history.push(snap);
+}
+function addCampaignEvent(type,player,text){
+ if(!G)return;
+ if(!Array.isArray(G.events))G.events=[];
+ G.events.push({round:G.round,type,player,text});
+ if(G.events.length>120)G.events.shift();
+}
 function newGame(numAI, allAI, moveLimit=1, continentBonusEnabled=true, difficulty='standard') {
   clearBattleEffects(); clearConquests();
   runId++;
@@ -108,26 +161,30 @@ function newGame(numAI, allAI, moveLimit=1, continentBonusEnabled=true, difficul
     const pi = order[i % np];
     owner[t] = pi; troops[t] = 1; lands[pi].push(t);
   });
-  // 每方总兵力相同，随机分布到各自领土（每块 1–5 兵）。
+  // 每方总兵力相同，随机分布到各自领土（通常每块 1–5 兵；小地图允许更高以保持总数一致）。
+  const targetTroops = 3 * cap, perTerritoryMax = Math.max(5, targetTroops);
   for (const territories of lands) {
-    let remaining = 3 * cap - territories.length;
+    let remaining = targetTroops - territories.length;
     while (remaining > 0) {
-      const available = territories.filter(t => troops[t] < 5);
+      const available = territories.filter(t => troops[t] < perTerritoryMax);
       if (!available.length) throw new Error('领土数量不足，无法均衡分配兵力');
       troops[available[rand(available.length)]]++;
       remaining--;
     }
   }
-  clockAnchor=null; G = { players, owner, troops, turn: 0, round: 1, over: false, winner: -1, log: [], paused: false, delay: 350, allAI, elapsedMs:0, moveLimit, movesUsed:0, continentBonusEnabled, difficulty:DIFFICULTY_NAMES[difficulty]?difficulty:'standard' }; syncClock();
+  const bonusAllowed = MAP_CATALOG[activeMapId].bonusSupported;
+  clockAnchor=null; G = { mapId:activeMapId, players, owner, troops, turn: 0, round: 1, over: false, winner: -1, log: [], paused: false, delay: 350, allAI, elapsedMs:0, moveLimit:[1,2,3].includes(moveLimit)?moveLimit:1, movesUsed:0, continentBonusEnabled:bonusAllowed&&continentBonusEnabled!==false, difficulty:DIFFICULTY_NAMES[difficulty]?difficulty:'standard', history:[], events:[], stats:{attacks:0,captures:0}, endReason:null }; syncClock();
   sel = -1; busy = false;
   resetView();
-  addLog(`新游戏开始！共 ${M.T.length} 块领土，${players.length} 方势力。`);
+  recordSnapshot();
+  addLog(`新游戏开始！${MAP_CATALOG[activeMapId].name}，共 ${M.T.length} 块领土，${players.length} 方势力。`);
   startTurn();
 }
 
 function roll(k) { const r = []; for (let i = 0; i < k; i++) r.push(1 + rand(6)); return r.sort((a, b) => b - a); }
 
 function attack(a, d) {
+  if (G.stats) G.stats.attacks++;
   const na = Math.min(3, G.troops[a] - 1), nd = Math.min(2, G.troops[d]);
   const ra = roll(na), rd = roll(nd);
   showBattleEffect(d);
@@ -139,9 +196,10 @@ function attack(a, d) {
     const mv = Math.min(na, G.troops[a] - 1);
     const from = G.owner[d];
     G.owner[d] = G.owner[a]; G.troops[d] = mv; G.troops[a] -= mv;
+    if (G.stats) G.stats.captures++;
     addLog(`⚔ ${an} 攻占 ${M.T[d].name}（移入 ${mv} 兵）`);
     const continent = CONTINENTS.find(c => c.ids.includes(d));
-    if (continent && continent.ids.every(i => G.owner[i] === G.owner[a])) conqueredContinent(G.owner[a], continent);
+    if (continent && MAP_CATALOG[G.mapId].bonusSupported && continent.ids.every(i => G.owner[i] === G.owner[a])) conqueredContinent(G.owner[a], continent);
     checkElim(from);
     return true;
   }
@@ -151,32 +209,54 @@ function attack(a, d) {
 
 function checkElim(pi) {
   const p = G.players[pi];
-  if (p.alive && countOf(pi) === 0) { p.alive = false; addLog(`☠ ${p.name} 已被消灭`); }
+  if (p.alive && countOf(pi) === 0) { p.alive = false; addLog(`☠ ${p.name} 已被消灭`); addCampaignEvent('elimination', pi, `${p.name} 被淘汰`); }
   const alive = G.players.map((p, i) => i).filter(i => G.players[i].alive);
-  if (alive.length === 1) { clearBattleEffects(); G.over = true; G.winner = alive[0]; addLog(`🏆 ${G.players[alive[0]].name} 征服全世界！`); }
+  if (alive.length === 1) {
+    clearBattleEffects(); G.over = true; G.winner = alive[0]; G.endReason = 'conquest'; recordSnapshot();
+    addLog(`🏆 ${G.players[alive[0]].name} 征服${MAP_CATALOG[G.mapId].continent?'大陆':'全世界'}！`);
+    addCampaignEvent('victory', alive[0], `${G.players[alive[0]].name} 统一${MAP_CATALOG[G.mapId].name}`);
+  }
 }
 
 
-const M=buildMap(),T=M.T,base=document.createElement('canvas');base.width=W;base.height=H;
-// Fixed, exhaustive assignment. IDs are zero-based internally, displayed as 01–64.
-const CONTINENTS=[
- {name:'亚洲',bonus:2,ids:[11,12,33,34,35,36,37,38,39,40,41,51,52,53,54,57,58,59,60,61,62,63]},
- {name:'非洲',bonus:2,ids:[1,2,15,16,17,20,21,28,29,30,31,32,55]},
- {name:'北美洲',bonus:1,ids:[3,4,5,6,7,8,9,10,19,22]},
- {name:'南美洲',bonus:1,ids:[13,14,23,24,25,26]},
- {name:'欧洲',bonus:1,ids:[18,27,42,43,44,45,46,56]},
- {name:'大洋洲',bonus:1,ids:[0,47,48,49,50]}
-];
-{const ids=CONTINENTS.flatMap(c=>c.ids);if(T.length!==64||ids.length!==T.length||new Set(ids).size!==T.length||ids.some(i=>!Number.isInteger(i)||i<0||i>=T.length)||new Set(T.map(t=>t.name)).size!==T.length||new Set(CONTINENTS.map(c=>c.name)).size!==6)throw new Error('大陆领土分配无效')}
-function supplyFor(pi){const owned=CONTINENTS.filter(c=>c.ids.every(i=>G.owner[i]===pi)),base=reinfFor(pi),rawBonus=owned.reduce((sum,c)=>sum+c.bonus,0),enabled=G.continentBonusEnabled!==false,bonus=enabled?Math.min(3,rawBonus):0;return {turn:pi,round:G.round,territories:countOf(pi),base,continents:owned.map(c=>c.name),rawBonus,bonus,total:base+bonus,enabled}}
-const bc=base.getContext('2d'),image=bc.createImageData(W,H),pixels=new Uint32Array(image.data.buffer);
-// 地图数据的陆路由栅格生成，海路在加载时按名称双向连接。
-$('territory-count').textContent=T.length; $('territory-stamp').textContent=String(T.length).padStart(3,'0');
+let M,T,CONTINENTS,base=document.createElement('canvas'),bc,image,pixels,activeMapId='world';
+function applyMap(mapId='world'){
+ if(!Object.hasOwn(MAP_CATALOG,mapId))mapId='world';
+ M=buildMap(mapId);W=M.w;H=M.h;T=M.T;activeMapId=mapId;
+ CONTINENTS=MAP_CATALOG[mapId].continent?[{...CONTINENT_DEFS.find(c=>c.name===MAP_CATALOG[mapId].continent),ids:T.map((_,i)=>i)}]:CONTINENT_DEFS.map(c=>({...c,ids:[...c.ids]}));
+ const ids=CONTINENTS.flatMap(c=>c.ids);
+ if(ids.length!==T.length||new Set(ids).size!==T.length||ids.some(i=>i<0||i>=T.length))throw new Error('地图大陆分配无效');
+ base.width=W;base.height=H;bc=base.getContext('2d');image=bc.createImageData(W,H);pixels=new Uint32Array(image.data.buffer);
+ zoom=1;px=py=0;points=[];last='';sel=-1;notice='';
+ $('territory-count').textContent=T.length;$('territory-stamp').textContent=String(T.length).padStart(3,'0');
+}
+applyMap('world');
+function supplyFor(pi){const owned=CONTINENTS.filter(c=>c.ids.every(i=>G.owner[i]===pi)),base=reinfFor(pi),rawBonus=owned.reduce((sum,c)=>sum+c.bonus,0),enabled=MAP_CATALOG[G.mapId||activeMapId]?.bonusSupported!==false&&G.continentBonusEnabled!==false,bonus=enabled?Math.min(3,rawBonus):0;return {turn:pi,round:G.round,territories:countOf(pi),base,continents:owned.map(c=>c.name),rawBonus,bonus,total:base+bonus,enabled}}
 const me=()=>G.players[G.turn],key='atlas-campaign-3';
 const DIFFICULTY_NAMES={easy:'简单',standard:'标准',hard:'困难'};
-function normalizeSettings(){if(![1,2,3].includes(G.moveLimit))G.moveLimit=1;if(!Number.isInteger(G.movesUsed)||G.movesUsed<0)G.movesUsed=G.fortified===true?1:0;delete G.fortified;if(typeof G.continentBonusEnabled!=='boolean')G.continentBonusEnabled=true;if(!Object.hasOwn(DIFFICULTY_NAMES,G.difficulty))G.difficulty='standard'}
+function normalizeSettings(){if(![1,2,3].includes(G.moveLimit))G.moveLimit=1;if(!Number.isInteger(G.movesUsed)||G.movesUsed<0)G.movesUsed=G.fortified===true?1:0;delete G.fortified;if(typeof G.continentBonusEnabled!=='boolean')G.continentBonusEnabled=true;if(!Object.hasOwn(DIFFICULTY_NAMES,G.difficulty))G.difficulty='standard';if(!Object.hasOwn(MAP_CATALOG,G.mapId))G.mapId=activeMapId;if(MAP_CATALOG[G.mapId]?.bonusSupported===false)G.continentBonusEnabled=false;if(!Array.isArray(G.history))G.history=[];if(!Array.isArray(G.events))G.events=[];if(!G.stats||typeof G.stats!=='object')G.stats={attacks:0,captures:0};else{G.stats.attacks=Number.isFinite(G.stats.attacks)?G.stats.attacks:0;G.stats.captures=Number.isFinite(G.stats.captures)?G.stats.captures:0}}
 function movesLeft(){return Math.max(0,G.moveLimit-G.movesUsed)}
 function movesDescription(){return `本回合已用 ${G.movesUsed} / ${G.moveLimit} 次，剩余 ${movesLeft()} 次`}
+const SETTINGS_KEY='atlas-newgame-settings-1';
+const DEFAULT_SETUP={mode:'human',players:3,moveLimit:1,difficulty:'standard',continentBonus:true,mapId:'world'};
+function loadNewGameSettings(){
+ const cfg={...DEFAULT_SETUP};
+ try{
+  const x=JSON.parse(localStorage.getItem(SETTINGS_KEY));
+  if(x&&typeof x==='object'){
+   if(Object.hasOwn(MAP_CATALOG,x.mapId))cfg.mapId=x.mapId;
+   if(['human','watch'].includes(x.mode))cfg.mode=x.mode;
+   if([1,2,3].includes(x.moveLimit))cfg.moveLimit=x.moveLimit;
+   if(Object.hasOwn(DIFFICULTY_NAMES,x.difficulty))cfg.difficulty=x.difficulty;
+   if(typeof x.continentBonus==='boolean')cfg.continentBonus=x.continentBonus;
+   const players=Number(x.players);if(Number.isInteger(players))cfg.players=Math.max(2,Math.min(mapMaxPlayers(cfg.mapId),players));
+  }
+ }catch{}
+ cfg.players=Math.max(2,Math.min(mapMaxPlayers(cfg.mapId),cfg.players||3));
+ return cfg;
+}
+function saveNewGameSettings(cfg){try{localStorage.setItem(SETTINGS_KEY,JSON.stringify(cfg))}catch{}}
+function updateNewGameSettings(patch){saveNewGameSettings({...loadNewGameSettings(),...patch})}
 // Only the accumulated duration is saved; a monotonic anchor never survives a reload.
 let clockAnchor=null,appForeground=true,pageActive=true;
 function elapsed(){return (Number.isFinite(G?.elapsedMs)&&G.elapsedMs>=0?G.elapsedMs:0)+(clockAnchor===null?0:Math.max(0,performance.now()-clockAnchor))}
@@ -190,7 +270,8 @@ document.addEventListener('visibilitychange',lifecycle);
 window.addEventListener('pagehide',()=>{pageActive=false;lifecycle()});
 window.addEventListener('pageshow',()=>{pageActive=true;lifecycle()});
 setInterval(updateClock,1000);
-let saved;try{saved=JSON.parse(localStorage.getItem(key));if(saved?.owner.length===T.length)$('continue').hidden=false}catch{}
+function savedCampaignMap(s){return Object.hasOwn(MAP_CATALOG,s?.mapId)?s.mapId:'world'}
+let saved;try{const s=JSON.parse(localStorage.getItem(key));if(s&&Array.isArray(s.owner)){const mid=savedCampaignMap(s);if(s.owner.length===mapRegionCount(mid)){s.mapId=mid;saved=s;$('continue').hidden=false}}}catch{}
 let smokeEnabled=true;try{smokeEnabled=localStorage.getItem('atlas-smoke')!=='off'}catch{}
 const effects=new Map();
 function clearBattleEffects(){for(const [el,id] of effects){clearTimeout(id);el.remove()}effects.clear()}
@@ -209,30 +290,59 @@ $('veil').addEventListener('pointercancel',e=>{if(e.isPrimary)modalPress=null},t
 $('veil').addEventListener('click',e=>{const button=e.target.closest?.('button');const pressed=modalPress;modalPress=null;if(!button||!$('panel').contains(button)||e.detail===0)return;if(!pressed||!button.contains(pressed.target)){e.preventDefault();e.stopImmediatePropagation()}},true);
 function modal(name,title,html,buttons){modalPress=null;clearBattleEffects();cancelPointers();if(view==='home'||view==='play')returnFocus=document.activeElement;view=name;syncClock();syncConquests();save();clearTimeout(timer);$('home').inert=$('battle').inert=true;$('veil').hidden=false;const p=$('panel');p.dataset.view=name;p.innerHTML='<h2 id="title">'+title+'</h2><div class="modal-content">'+html+'</div><div class="modal-actions"></div>';const actions=p.querySelector('.modal-actions');for(const row of buttons)for(const [text,fn,primary] of row){const b=document.createElement('button');b.textContent=text;b.onclick=fn;if(primary)b.className='gold';actions.append(b)}actions.querySelector('button')?.focus({preventScroll:true})}
 function close(){modalPress=null;view=$('battle').hidden?'home':'play';syncClock();$('veil').hidden=true;$('home').inert=$('battle').inert=false;syncConquests();if(returnFocus?.isConnected&&!returnFocus.disabled)returnFocus.focus({preventScroll:true});if(view==='play'){render();schedule()}}
-function setup(){modal('setup','部署战役',`<label>模式<select id="watch"><option>亲自指挥</option><option>AI 观战</option></select></label><label>势力总数<select id="num">${[2,3,4,5,6].map(n=>`<option ${n===3?'selected':''}>${n}</option>`).join('')}</select></label><label>每回合调兵上限<select id="setup-moves"><option value="1">1 次</option><option value="2">2 次</option><option value="3">3 次</option></select></label><label>AI 难度<select id="setup-difficulty"><option value="easy">简单</option><option value="standard" selected>标准</option><option value="hard">困难</option></select></label><label>大陆奖励<select id="setup-bonus"><option value="on">开启</option><option value="off">关闭</option></select></label><p>随机分配领土，各方总兵力相同。${saved&&!saved.over?'开战将替换上一局。':''}</p>`,[[['返回',close],['开始战役',()=>{const ai=$('watch').selectedIndex===1;enter();newGame(+$('num').value-(ai?0:1),ai,+$('setup-moves').value,$('setup-bonus').value==='on',$('setup-difficulty').value)},1]]])}
+function setup(){
+ const cfg=loadNewGameSettings();
+ const mapOptions=MAP_ORDER.map(id=>`<option value="${id}" ${id===cfg.mapId?'selected':''}>${MAP_CATALOG[id].name}（${mapRegionCount(id)} 块）</option>`).join('');
+ const maxPlayers=mapMaxPlayers(cfg.mapId),players=Math.min(cfg.players,maxPlayers);
+ const playerOptions=Array.from({length:maxPlayers-1},(_,i)=>i+2).map(n=>`<option value="${n}" ${n===players?'selected':''}>${n}</option>`).join('');
+ const savedNote=saved&&!saved.over?' 开战将替换上一局。':'';
+ const note=bonusDisabled=>`${bonusDisabled?'大洲地图为单一战场，不计算大陆奖励。':''}已沿用上次新战役配置；修改并开始后会覆盖保存。${savedNote}`;
+ modal('setup','部署战役',`<label>地图<select id="setup-map">${mapOptions}</select></label><label>模式<select id="watch"><option value="human" ${cfg.mode==='human'?'selected':''}>亲自指挥</option><option value="watch" ${cfg.mode==='watch'?'selected':''}>AI 观战</option></select></label><label>势力总数<select id="num">${playerOptions}</select></label><label>每回合调兵上限<select id="setup-moves">${[1,2,3].map(n=>`<option value="${n}" ${n===cfg.moveLimit?'selected':''}>${n} 次</option>`).join('')}</select></label><label>AI 难度<select id="setup-difficulty">${[['easy','简单'],['standard','标准'],['hard','困难']].map(([v,n])=>`<option value="${v}" ${v===cfg.difficulty?'selected':''}>${n}</option>`).join('')}</select></label><label>大陆奖励<select id="setup-bonus" ${MAP_CATALOG[cfg.mapId].bonusSupported?'':'disabled'}><option value="on" ${cfg.continentBonus?'selected':''}>开启</option><option value="off" ${!cfg.continentBonus?'selected':''}>关闭</option></select></label><p class="setup-note" id="setup-note">${note(!MAP_CATALOG[cfg.mapId].bonusSupported)}</p>`,[[['返回',close],['开始战役',()=>{
+  const mapId=$('setup-map').value,allAI=$('watch').value==='watch',players=+$('num').value;
+  const nextCfg={mode:allAI?'watch':'human',players,moveLimit:+$('setup-moves').value,difficulty:$('setup-difficulty').value,continentBonus:$('setup-bonus').value==='on',mapId};
+  saveNewGameSettings(nextCfg);
+  applyMap(mapId);enter();newGame(allAI?players:players-1,allAI,nextCfg.moveLimit,nextCfg.continentBonus,nextCfg.difficulty);
+ },1]]]);
+ const refreshMap=()=>{
+  const mapId=$('setup-map').value,max=mapMaxPlayers(mapId),n=Math.min(+$('num').value||cfg.players,max);
+  $('num').innerHTML=Array.from({length:max-1},(_,i)=>i+2).map(v=>`<option value="${v}" ${v===n?'selected':''}>${v}</option>`).join('');
+  const supported=MAP_CATALOG[mapId].bonusSupported;$('setup-bonus').disabled=!supported;$('setup-note').textContent=note(!supported);
+ };
+ $('setup-map').onchange=refreshMap;
+}
 function enter(){view='play';$('home').hidden=$('veil').hidden=true;$('battle').hidden=$('battle').inert=false;$('app').classList.add('rotated');resetView();if(matchMedia('(pointer:coarse)').matches){try{Promise.resolve(document.documentElement.requestFullscreen?.()).then(()=>screen.orientation?.lock?.('landscape')).catch(()=>{})}catch{}}}
-$('start').onclick=setup;$('continue').onclick=()=>{clearConquests();clockAnchor=null;G=saved;normalizeSettings();G.elapsedMs=Number.isFinite(G.elapsedMs)&&G.elapsedMs>=0?G.elapsedMs:0;speed=G.speed??260;enter();syncClock();render();schedule()};
-function rules(){const back=view==='pause'?pause:close;modal('rules','作战指南',`<p>你的领土是薄荷绿。每回合先点己方领土逐个增兵，或一键自动部署。基础增援为领土数除以 3 向下取整，至少 3 兵。启用大陆奖励时，回合开始完整控制亚洲或非洲各 +2，其他大陆各 +1，大陆奖励合计最多 +3。点“兵源”查看大陆归属与控制情况。</p><p>选中有两兵以上的领土，点亮起的敌区进攻。双方按从大到小比较骰子，平局守方赢。再点可追击。点相邻友区可调兵，每回合上限可设为 1、2 或 3 次。</p><p>双指或滚轮缩放，拖动平移，点海面取消选择。占领全部 ${T.length} 块领土获胜。</p>`,[[['知道了',back,1]]])}
+$('start').onclick=setup;$('continue').onclick=()=>{applyMap(saved.mapId||'world');clearConquests();clockAnchor=null;G=saved;G.mapId=activeMapId;normalizeSettings();G.elapsedMs=Number.isFinite(G.elapsedMs)&&G.elapsedMs>=0?G.elapsedMs:0;speed=G.speed??260;if(!G.history.length)recordSnapshot();enter();syncClock();render();schedule()};
+function rules(){const back=view==='pause'?pause:close;modal('rules','作战指南',`<p>你的领土是薄荷绿。每回合先点己方领土逐个增兵，或一键自动部署。基础增援为领土数除以 3 向下取整，至少 3 兵。启用大陆奖励时，回合开始完整控制亚洲或非洲各 +2，其他大陆各 +1，大陆奖励合计最多 +3。点“兵源”查看大陆归属与控制情况。</p><p>选中有两兵以上的领土，点亮起的敌区进攻。双方按从大到小比较骰子，平局守方赢。再点可追击。点相邻友区可调兵，每回合上限可设为 1、2 或 3 次。</p><p>新战役可选择世界地图或大洲地图；大洲地图为单一战场，不计算大陆奖励。双指或滚轮缩放，拖动平移，点海面取消选择。占领全部 ${T.length} 块领土获胜。</p>`,[[['知道了',back,1]]])}
 $('rules').onclick=rules;
-function pause(){modal('pause',G.over?'战役结束':'战役暂停',`<p>AI 难度：<b>${DIFFICULTY_NAMES[G.difficulty]||DIFFICULTY_NAMES.standard}</b>（开局设定）</p><label>战斗硝烟<select id="smoke-setting"><option value="on" ${smokeEnabled?'selected':''}>开启</option><option value="off" ${!smokeEnabled?'selected':''}>关闭</option></select></label><label>AI 速度<select id="pace">${[[550,'慢速'],[260,'标准'],[50,'快速']].map(([v,n])=>`<option value="${v}" ${speed===v?'selected':''}>${n}</option>`).join('')}</select></label><label>每回合调兵上限<select id="pause-moves">${[1,2,3].map(n=>`<option value="${n}" ${G.moveLimit===n?'selected':''}>${n} 次</option>`).join('')}</select></label><p id="move-state">${movesDescription()}。修改立即生效；已用次数不变，下调后剩余至少为 0。</p><label>大陆奖励<select id="pause-bonus"><option value="on" ${G.continentBonusEnabled?'selected':''}>开启</option><option value="off" ${!G.continentBonusEnabled?'selected':''}>关闭</option></select></label><p>开关只影响之后开始的回合，不补发或撤销本回合增援。</p>`,[[[G.over?'查看地图':'继续战役',close,1]],[['战况与战报',report],['玩法',rules]],[['返回首页',()=>{save();location.reload()}]]]);$('smoke-setting').onchange=e=>{smokeEnabled=e.target.value==='on';try{localStorage.setItem('atlas-smoke',smokeEnabled?'on':'off')}catch{};clearBattleEffects()};$('pace').onchange=e=>{speed=+e.target.value;save()};$('pause-moves').onchange=e=>{G.moveLimit=+e.target.value;$('move-state').textContent=movesDescription()+'。修改立即生效；已用次数不变，下调后剩余至少为 0。';render()};$('pause-bonus').onchange=e=>{G.continentBonusEnabled=e.target.value==='on';save()}}
+function pause(){
+ const info=MAP_CATALOG[G.mapId]||MAP_CATALOG.world,bonusSupported=info.bonusSupported!==false;
+ const bonusHelp=bonusSupported?'开关只影响之后开始的回合，不补发或撤销本回合增援。':'本图为大洲地图，不计算大陆奖励。';
+ modal('pause',G.over?'战役结束':'战役暂停',`<p>地图：<b>${info.name}</b> · AI 难度：<b>${DIFFICULTY_NAMES[G.difficulty]||DIFFICULTY_NAMES.standard}</b>（开局设定）</p><label>战斗硝烟<select id="smoke-setting"><option value="on" ${smokeEnabled?'selected':''}>开启</option><option value="off" ${!smokeEnabled?'selected':''}>关闭</option></select></label><label>AI 速度<select id="pace">${[[550,'慢速'],[260,'标准'],[50,'快速']].map(([v,n])=>`<option value="${v}" ${speed===v?'selected':''}>${n}</option>`).join('')}</select></label><label>每回合调兵上限<select id="pause-moves">${[1,2,3].map(n=>`<option value="${n}" ${G.moveLimit===n?'selected':''}>${n} 次</option>`).join('')}</select></label><p id="move-state">${movesDescription()}。修改立即生效；已用次数不变，下调后剩余至少为 0。</p><label>大陆奖励<select id="pause-bonus" ${bonusSupported?'':'disabled'}><option value="on" ${G.continentBonusEnabled?'selected':''}>开启</option><option value="off" ${!G.continentBonusEnabled?'selected':''}>关闭</option></select></label><p>${bonusHelp}</p>`,[[[G.over?'查看地图':'继续战役',close,1]],[['战况与战报',report],['玩法',rules]],[['返回首页',()=>{save();location.reload()}]]]);
+ $('smoke-setting').onchange=e=>{smokeEnabled=e.target.value==='on';try{localStorage.setItem('atlas-smoke',smokeEnabled?'on':'off')}catch{};clearBattleEffects()};
+ $('pace').onchange=e=>{speed=+e.target.value;save()};
+ $('pause-moves').onchange=e=>{G.moveLimit=+e.target.value;updateNewGameSettings({moveLimit:G.moveLimit});$('move-state').textContent=movesDescription()+'。修改立即生效；已用次数不变，下调后剩余至少为 0。';render()};
+ $('pause-bonus').onchange=e=>{if(bonusSupported){G.continentBonusEnabled=e.target.value==='on';updateNewGameSettings({continentBonus:G.continentBonusEnabled});save()}};
+}
 $('menu').onclick=pause;
 $('supply').onclick=()=>{
  if(!G)return;
+ const info=MAP_CATALOG[G.mapId]||MAP_CATALOG.world,mapBonus=info.bonusSupported!==false;
  const p=me(),count=countOf(G.turn),snapshot=G.turnSupply,known=!!snapshot&&snapshot.turn===G.turn&&snapshot.round===G.round&&Number.isInteger(snapshot.territories)&&Number.isInteger(snapshot.base)&&Number.isInteger(snapshot.bonus)&&Number.isInteger(snapshot.total)&&Array.isArray(snapshot.continents),estimate=supplyFor(G.turn);
  const summary=known?`<p>回合开始：${snapshot.territories} 块 · 基础 ${snapshot.base} + 大陆 ${snapshot.bonus} = <b>${snapshot.total} 兵</b>（本回合已获得）</p><p>当时大陆奖励：${snapshot.enabled===true?'开启':snapshot.enabled===false?'关闭':'状态未记录'}；完整控制：${snapshot.continents.join('、')||'无'}${snapshot.enabled!==false&&snapshot.rawBonus>3?`；原加成 ${snapshot.rawBonus}，封顶为 3`:''}</p>`:`<p><b>本回合记录不可用</b>，旧存档不会补发。</p><p>按当前局势估算下次：基础 ${estimate.base} + 大陆 ${estimate.bonus} = <b>${estimate.total} 兵</b>；实际按下回合开始时重新计算。</p>`;
- const cards=CONTINENTS.map(c=>{const counts=G.players.map((player,i)=>c.ids.reduce((n,id)=>n+(G.owner[id]===i),0)),owner=counts.findIndex(n=>n===c.ids.length);return `<section class="continent"><h3>${c.name} · 全控 +${c.bonus}　<span>${owner<0?'尚无完整控制':G.players[owner].name+' 完整控制'}</span></h3><p>${G.players.map((player,i)=>`${player.name} ${counts[i]}/${c.ids.length}`).join('　')}</p><details><summary>领土编号与名称（${c.ids.length} 块，含当前归属）</summary><div class="territory-list">${c.ids.map(i=>`<span>${String(i+1).padStart(2,'0')} ${T[i].name}（${G.players[G.owner[i]].name}）</span>`).join('')}</div></details></section>`}).join('');
- modal('supply','兵源说明',`<div class="supply-summary"><p><b>${p.name}${p.ai?'（AI）':''}</b> · 当前领土 <b>${count} / ${T.length}</b> · 待部署 <b>${p.reinf}</b> 兵</p><p>基础 = max(3, 向下取整(领土数 ÷ 3))</p>${summary}</div><p>大陆奖励设置：<b>${G.continentBonusEnabled?'开启':'关闭'}</b>；修改只影响之后开始的回合，不改变本回合增援。启用时亚洲、非洲各 +2，其他各 +1，合计每回合最多 +3。以下为<b>当前局势</b>，控制权变化只在该方下一回合开始时生效。</p>${cards}`,[[['返回战局',close,1]]]);
+ const cards=CONTINENTS.map(c=>{const counts=G.players.map((player,i)=>c.ids.reduce((n,id)=>n+(G.owner[id]===i),0)),owner=counts.findIndex(n=>n===c.ids.length);return `<section class="continent"><h3>${c.name}${mapBonus?` · 全控 +${c.bonus}`:''}　<span>${owner<0?'尚无完整控制':G.players[owner].name+' 完整控制'}</span></h3><p>${G.players.map((player,i)=>`${player.name} ${counts[i]}/${c.ids.length}`).join('　')}</p><details><summary>领土编号与名称（${c.ids.length} 块，含当前归属）</summary><div class="territory-list">${c.ids.map(i=>`<span>${String(i+1).padStart(2,'0')} ${T[i].name}（${G.players[G.owner[i]].name}）</span>`).join('')}</div></details></section>`}).join('');
+ const bonusParagraph=mapBonus?`大陆奖励设置：<b>${G.continentBonusEnabled?'开启':'关闭'}</b>；修改只影响之后开始的回合，不改变本回合增援。启用时亚洲、非洲各 +2，其他各 +1，合计每回合最多 +3。`:`本图为大洲地图，不计算大陆奖励；控制权变化仍会在该方下一回合开始时生效。`;
+ modal('supply',`兵源说明 · ${info.name}`,`<div class="supply-summary"><p><b>${p.name}${p.ai?'（AI）':''}</b> · 当前领土 <b>${count} / ${T.length}</b> · 待部署 <b>${p.reinf}</b> 兵</p><p>基础 = max(3, 向下取整(领土数 ÷ 3))</p>${summary}</div><p>${bonusParagraph}以下为<b>当前局势</b>。</p>${cards}`,[[['返回战局',close,1]]]);
 };
-function report(){modal('report','势力排行',`<p>AI 难度：<b>${DIFFICULTY_NAMES[G.difficulty]||DIFFICULTY_NAMES.standard}</b></p>`+G.players.map((p,i)=>({p,n:countOf(i),t:G.troops.reduce((s,v,k)=>s+(G.owner[k]===i?v:0),0)})).sort((a,b)=>b.n-a.n).map(({p,n,t})=>`<div class="rank"><b><i class="dot" style="--c:${p.color}"></i>${p.name}</b><span>${n} 区　${t} 兵</span></div>`).join('')+'<p>近期战报</p><div id="logs">'+G.log.slice(-60).reverse().map(s=>`<div>${s}</div>`).join('')+'</div>',[[['返回',pause]]])}
+function report(){modal('report','势力排行',`<p>地图：<b>${(MAP_CATALOG[G.mapId]||MAP_CATALOG.world).name}</b> · AI 难度：<b>${DIFFICULTY_NAMES[G.difficulty]||DIFFICULTY_NAMES.standard}</b></p>`+G.players.map((p,i)=>({p,n:countOf(i),t:G.troops.reduce((s,v,k)=>s+(G.owner[k]===i?v:0),0)})).sort((a,b)=>b.n-a.n).map(({p,n,t})=>`<div class="rank"><b><i class="dot" style="--c:${p.color}"></i>${p.name}</b><span>${n} 区　${t} 兵</span></div>`).join('')+'<p>近期战报</p><div id="logs">'+G.log.slice(-60).reverse().map(s=>`<div>${s}</div>`).join('')+'</div>',[[['返回',pause]]])}
 // Transient presentation state is deliberately not saved with the game.
 let conquestQueue=[],conquestCurrent=null,conquestTimer=null,conquestRemaining=0,conquestStarted=0;
 function clearConquests(){clearTimeout(conquestTimer);conquestTimer=null;conquestQueue=[];conquestCurrent=null;$('conquest').hidden=true}
-function conqueredContinent(pi,c){const enabled=G.continentBonusEnabled!==false;const detail=enabled?`大陆奖励已开启：${c.name} +${c.bonus}，各大陆合计封顶 +3；若下回合开始时仍控制，将于该势力下一回合发放。`:`大陆奖励已关闭：不发放奖励（开启时 ${c.name} +${c.bonus}，各大陆合计封顶 +3）。`;const title=`${G.players[pi].name} 完整控制 ${c.name}`;addLog(`✦ ${title}。${detail}`);conquestQueue.push({title,detail});setTimeout(syncConquests,0)}
+function conqueredContinent(pi,c){const enabled=G.continentBonusEnabled!==false;const detail=enabled?`大陆奖励已开启：${c.name} +${c.bonus}，各大陆合计封顶 +3；若下回合开始时仍控制，将于该势力下一回合发放。`:`大陆奖励已关闭：不发放奖励（开启时 ${c.name} +${c.bonus}，各大陆合计封顶 +3）。`;const title=`${G.players[pi].name} 完整控制 ${c.name}`;addLog(`✦ ${title}。${detail}`);addCampaignEvent('continent',pi,title);conquestQueue.push({title,detail});setTimeout(syncConquests,0)}
 function syncConquests(){const box=$('conquest'),canShow=G&&pageActive&&appForeground&&!document.hidden&&(view==='play'||view==='finish');if(!canShow){if(conquestTimer!==null){clearTimeout(conquestTimer);conquestTimer=null;conquestRemaining=Math.max(0,conquestRemaining-(performance.now()-conquestStarted))}box.hidden=true;return}if(!conquestCurrent){conquestCurrent=conquestQueue.shift();if(!conquestCurrent){box.hidden=true;return}conquestRemaining=4000;box.replaceChildren();const strong=document.createElement('strong');strong.textContent=conquestCurrent.title;const text=document.createElement('span');text.textContent=conquestCurrent.detail;box.append(strong,text)}box.hidden=false;if(conquestTimer===null){conquestStarted=performance.now();conquestTimer=setTimeout(()=>{conquestTimer=null;conquestCurrent=null;syncConquests()},conquestRemaining)}}
 function renderStandings(){const root=$('standings');root.replaceChildren();const heading=document.createElement('h2');heading.textContent='势力排名';root.append(heading);G.players.map((p,i)=>({p,i,n:countOf(i)})).sort((a,b)=>b.n-a.n||a.i-b.i).forEach(({p,i,n},rank)=>{const row=document.createElement('div');row.className='standing'+(i===G.turn&&!G.over?' current':'')+(!n?' eliminated':'');row.style.setProperty('--c',p.color);row.setAttribute('aria-label',`第${rank+1}名 ${p.name} ${n}块领土${!n?' 已淘汰':i===G.turn&&!G.over?' 当前回合':''}`);const num=document.createElement('span');num.textContent=rank+1;const dot=document.createElement('span');dot.className='swatch';const name=document.createElement('span');name.className='name';name.textContent=p.name+(i===G.turn&&!G.over?' ▸':'');const count=document.createElement('span');count.className='count';count.textContent=n?n+'区':'淘汰';row.append(num,dot,name,count);root.append(row)})}
 function resetView(){zoom=1;px=py=0;notice='';sel=-1;last=''}
 function startTurn(){G.movesUsed=0;sel=-1;notice='';G.turnSupply=supplyFor(G.turn);G.turnTerritories=G.turnSupply.territories;me().reinf=G.turnSupply.total;G.turnReinf=me().reinf;addLog(`第 ${G.round} 回合 · ${me().name}`);render();schedule()}
-function nextTurn(){do{G.turn=(G.turn+1)%G.players.length;if(!G.turn)G.round++}while(!me().alive);startTurn()}
+function nextTurn(){if(G.over)return render();const previousRound=G.round;do{G.turn=(G.turn+1)%G.players.length;if(!G.turn)G.round++}while(!me().alive);if(G.round>previousRound)recordSnapshot();if(G.round>MAX_ROUNDS){let best=0,bc=-1;G.players.forEach((p,i)=>{const c=countOf(i);if(c>bc){bc=c;best=i}});G.over=true;G.winner=best;G.endReason='maxRounds';recordSnapshot();addLog(`⌛ 达到 ${MAX_ROUNDS} 回合上限，领土最多的 ${G.players[best].name} 获胜`);addCampaignEvent('victory',best,`${G.players[best].name} 达到回合上限，领土最多获胜`);return render()}startTurn()}
 // Each action is a bounded, deterministic evaluation of the current visible board.
 // Difficulty changes tactics only; all mutations still use the ordinary rules.
 function aiThreat(i,pi){const enemies=T[i].nb.filter(j=>G.owner[j]!==pi).map(j=>G.troops[j]).sort((a,b)=>b-a);return enemies.length?enemies[0]+enemies.slice(1,3).reduce((a,b)=>a+b*.22,0):0}
@@ -318,13 +428,48 @@ function transfer(i,j,n){if(G.over||!movesLeft()||!T[i]||!T[i].nb.includes(j)||G
 function move(i,j){const max=G.troops[i]-1;modal('move','调兵',`<p>${movesDescription()}；确认后使用 1 次。</p><p>${T[i].name} → ${T[j].name}</p><label>调动 <b id="amount">${max}</b> 兵<input id="qty" type="range" min="1" max="${max}" value="${max}"></label>`,[[['改选目标',()=>{sel=j;close()}],['确认调动',()=>{transfer(i,j,+$('qty').value);close()},1]],[['取消',close]]]);$('qty').oninput=e=>$('amount').textContent=e.target.value}
 function tap(j){if(view!=='play'||G.over||me().ai)return;notice='';const own=G.owner[j]===G.turn,i=sel;if(j<0)sel=-1;else if(me().reinf){if(own)deploy(j,1);else notice='请点薄荷绿色领土增兵'}else if(i===j)sel=-1;else if(i>=0&&T[i].nb.includes(j)&&G.troops[i]>1&&(!own||movesLeft()>0)){if(own)return move(i,j);const won=attack(i,j);sel=won?j:G.troops[i]>1?i:-1;notice=won?'已占领 '+T[j].name:G.log.at(-1)}else if(own)sel=j;else notice=`${T[j].name} · ${G.players[G.owner[j]].name} ${G.troops[j]} 兵，${i<0?'先选己方领土':'无法从这里进攻'}`;render()}
 $('action').onclick=()=>{if(G.over)return pause();if(me().ai)return;if(!me().reinf)return nextTurn();while(me().reinf){let best=-Infinity,k;T.forEach((_,i)=>{if(G.owner[i]!==G.turn)return;const score=pressure(i)/(G.troops[i]+1);if(score>best){best=score;k=i}});deploy(k,1)}sel=-1;notice='增援已部署到前线';render()};
-function render(){syncClock();save();renderStandings();if(G.over&&!G.celebrated){G.celebrated=true;modal('finish',G.winner===0&&!G.allAI?'战役胜利':'战役结束',`<p>${G.players[G.winner].name}在第 ${G.round} 回合统一了全部 ${T.length} 块领土。</p>`,[[['查看地图',close],['返回首页',()=>location.reload(),1]]])}const p=me();$('turn').style.setProperty('--c',p.color);$('turn').textContent=`第 ${G.round} 回合 · ${p.name}`;$('move-usage').textContent=`调兵 ${G.movesUsed}/${G.moveLimit}`;$('action').hidden=p.ai&&!G.over;$('action').textContent=G.over?'战役菜单':p.reinf?'自动部署':'结束回合';$('hint').textContent=G.over?G.players[G.winner].name+' 统一全图':p.ai?G.log.at(-1):notice||(p.reinf?`点绿色领土增兵 · 剩余 ${p.reinf}`:sel<0?'选择己方领土':`${T[sel].name} · ${G.troops[sel]} 兵　${G.troops[sel]<2?'兵力不足':!movesLeft()?'点敌区进攻（调兵次数已用完）':'点敌区进攻 / 友区调兵'}`);draw()}
+function campaignTrendSvg(hist){
+ const w=540,h=196,l=34,r=12,t=14,b=28,plotW=w-l-r,plotH=h-t-b,maxY=Math.max(1,T.length),minR=hist[0].round,maxR=hist[hist.length-1].round,span=Math.max(1,maxR-minR);
+ const X=rr=>l+(rr-minR)/span*plotW,Y=v=>t+plotH*(1-v/maxY);
+ let svg=`<svg class="trend-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="各势力领土数随回合变化趋势">`;
+ for(const f of [0,.5,1]){const yy=Y(maxY*f);svg+=`<line x1="${l}" y1="${yy}" x2="${w-r}" y2="${yy}" stroke="#426075" stroke-width="0.8" stroke-dasharray="3 4"/><text x="${l-6}" y="${yy+4}" text-anchor="end" class="chart-axis">${Math.round(maxY*f)}</text>`}
+ const ticks=[...new Set([minR,Math.round((minR+maxR)/2),maxR])];
+ for(const rr of ticks){const single=ticks.length===1,xx=single?l+plotW/2:X(rr),anchor=single?'middle':rr===minR?'start':rr===maxR?'end':'middle';svg+=`<text x="${xx}" y="${h-7}" text-anchor="${anchor}" class="chart-axis">${rr===maxR?'第 '+rr+' 回合':rr}</text>`}
+ G.players.forEach((p,i)=>{
+  const coords=hist.map(s=>[X(s.round),Y(s.counts[i]||0)]);
+  if(coords.length===1)svg+=`<circle cx="${coords[0][0].toFixed(1)}" cy="${coords[0][1].toFixed(1)}" r="3.4" fill="${p.color}"/>`;
+  else svg+=`<polyline fill="none" stroke="${p.color}" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round" points="${coords.map(q=>q[0].toFixed(1)+','+q[1].toFixed(1)).join(' ')}"/>`;
+  const last=coords[coords.length-1];svg+=`<circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3" fill="${p.color}" stroke="#071b29" stroke-width="1"/>`;
+ });
+ return svg+'</svg>';
+}
+function campaignSummaryHTML(){
+ const rawHistory=Array.isArray(G.history)?G.history:[];
+ const hist=rawHistory.filter(s=>s&&Array.isArray(s.counts)&&s.counts.length===G.players.length).map(s=>({round:s.round,counts:s.counts,troops:Array.isArray(s.troops)&&s.troops.length===G.players.length?s.troops:G.players.map((_,i)=>s.counts[i]||0)}));
+ if(!hist.length)hist.push({round:G.round,counts:G.players.map((_,i)=>countOf(i)),troops:G.players.map((_,i)=>G.troops.reduce((sum,v,k)=>sum+(G.owner[k]===i?v:0),0))});
+ const last=hist[hist.length-1];
+ let uniqueLeader=-1,leadChanges=0,maxLead=0,maxLeadRound=1,maxLeadPlayer=-1,peakTroops=0,peakTroopsPlayer=-1,peakTroopsRound=1;
+ hist.forEach(s=>{
+  const ranked=G.players.map((_,i)=>({i,n:s.counts[i]||0})).sort((a,b)=>b.n-a.n||a.i-b.i);
+  const top=ranked[0].n,leaders=ranked.filter(x=>x.n===top).map(x=>x.i);
+  if(leaders.length===1){const cur=leaders[0];if(uniqueLeader>=0&&cur!==uniqueLeader)leadChanges++;uniqueLeader=cur}
+  const gap=ranked.length>1?ranked[0].n-ranked[1].n:ranked[0].n;
+  if(gap>maxLead){maxLead=gap;maxLeadRound=s.round;maxLeadPlayer=ranked[0].i}
+  s.troops.forEach((v,i)=>{if(v>peakTroops){peakTroops=v;peakTroopsPlayer=i;peakTroopsRound=s.round}});
+ });
+ const stats=G.stats||{attacks:0,captures:0},info=MAP_CATALOG[G.mapId]||MAP_CATALOG.world,winner=G.players[G.winner];
+ const insights=[`领先更替 <b>${leadChanges}</b> 次`,maxLead>0?`第 <b>${maxLeadRound}</b> 回合最大领先：<b>${G.players[maxLeadPlayer].name}</b> 领先 ${maxLead} 块`:`最大领土差距 <b>${maxLead}</b> 块`,peakTroops>0?`第 <b>${peakTroopsRound}</b> 回合兵力峰值：<b>${G.players[peakTroopsPlayer].name}</b> ${peakTroops} 兵`:'兵力保持均衡'];
+ const events=(Array.isArray(G.events)?G.events:[]).filter(e=>e&&typeof e.text==='string').slice(-8);
+ const milestones=events.length?events.map(e=>`<li><span>第 ${e.round} 回合</span>${e.text}</li>`).join(''):`<li><span>第 1 回合</span>战役开始</li><li><span>第 ${G.round} 回合</span>${winner?winner.name+' 获胜':''}</li>`;
+ return `<div class="campaign-summary"><div class="campaign-summary-head"><div class="campaign-winner"><span class="winner-badge">${G.endReason==='maxRounds'?'回合结算':'统一之战'}</span><h3>${winner?winner.name:'—'} 获胜</h3><p>${info.name} · ${G.players.length} 方势力 · 共 ${T.length} 块领土</p></div><div class="summary-stats"><div><small>回合</small><b>${G.round}</b></div><div><small>用时</small><b>${clockText()}</b></div><div><small>进攻</small><b>${Number.isFinite(stats.attacks)?stats.attacks:0}</b></div><div><small>占领</small><b>${Number.isFinite(stats.captures)?stats.captures:0}</b></div></div></div><div class="campaign-summary-body"><div class="summary-section trend-panel"><h3>领土趋势</h3>${campaignTrendSvg(hist)}<div class="trend-legend">${G.players.map((p,i)=>`<span><i style="background:${p.color}"></i>${p.name} <b>${last.counts[i]||0}</b></span>`).join('')}</div></div><div class="campaign-summary-side"><div class="summary-insights">${insights.map(x=>`<span>${x}</span>`).join('')}</div><div class="summary-section"><h3>关键节点</h3><ol class="milestone-list">${milestones}</ol></div></div></div></div>`;
+}
+function render(){syncClock();save();renderStandings();if(G.over&&!G.celebrated){G.celebrated=true;modal('finish',G.winner===0&&!G.allAI?'战役胜利':'战役结束',campaignSummaryHTML(),[[['查看地图',close],['返回首页',()=>location.reload(),1]]])}const p=me();$('turn').style.setProperty('--c',p.color);$('turn').textContent=`第 ${G.round} 回合 · ${p.name}`;$('move-usage').textContent=`调兵 ${G.movesUsed}/${G.moveLimit}`;$('action').hidden=p.ai&&!G.over;$('action').textContent=G.over?'战役菜单':p.reinf?'自动部署':'结束回合';$('hint').textContent=G.over?G.players[G.winner].name+' 统一全图':p.ai?G.log.at(-1):notice||(p.reinf?`点绿色领土增兵 · 剩余 ${p.reinf}`:sel<0?'选择己方领土':`${T[sel].name} · ${G.troops[sel]} 兵　${G.troops[sel]<2?'兵力不足':!movesLeft()?'点敌区进攻（调兵次数已用完）':'点敌区进攻 / 友区调兵'}`);draw()}
 
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));let rect;
 function tint(hex,f){const n=parseInt(hex.slice(1),16);return (255<<24)|(((n&255)*f)<<16)|((((n>>8)&255)*f)<<8)|((n>>16)*f|0)}
 function draw(){if(!G||$('battle').hidden)return;const w=cv.clientWidth,h=cv.clientHeight,d=Math.min(2,devicePixelRatio);if(!w||!h)return;
 if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d)}ctx.setTransform(d,0,0,d,0,0);ctx.clearRect(0,0,w,h);
-const width=Math.min(w-10,(h-12)*2.05)*zoom,height=width/2.05;const mx=Math.max(0,(width-w)/2+9),my=Math.max(0,(height-h)/2+9);px=clamp(px,-mx,mx);py=clamp(py,-my,my);const x=(w-width)/2+px,y=(h-height)/2+py;rect={x,y,width,height};positionBattleEffects();
+const ratio=M.ratio||W/H,width=Math.min(w-10,(h-12)*ratio)*zoom,height=width/ratio;const mx=Math.max(0,(width-w)/2+9),my=Math.max(0,(height-h)/2+9);px=clamp(px,-mx,mx);py=clamp(py,-my,my);const x=(w-width)/2+px,y=(h-height)/2+py;rect={x,y,width,height};positionBattleEffects();
 ctx.strokeStyle='#89ddea12';ctx.lineWidth=1;ctx.beginPath();for(let i=0;i<w;i+=40){ctx.moveTo(i,0);ctx.lineTo(i,h)}for(let i=0;i<h;i+=40){ctx.moveTo(0,i);ctx.lineTo(w,i)}ctx.stroke();
 const active=sel>=0&&G.troops[sel]>1&&!G.over,targets=active?T[sel].nb.filter(j=>movesLeft()>0||G.owner[j]!==G.turn):[];
 const signature=G.owner.join('')+':'+sel+':'+targets.join();if(last!==signature){last=signature;const fills=T.map((_,i)=>tint(COLORS[G.owner[i]],i===sel?1:targets.includes(i)?.92:active?.36:.73));for(let i=0;i<pixels.length;i++){const t=M.tid[i];pixels[i]=t<0?0:M.edge[i]?0xff2a1909:fills[t]}bc.putImageData(image,0,0)}ctx.drawImage(base,x,y,width,height);
