@@ -48,7 +48,10 @@ class TouchDialogTests(unittest.TestCase):
     @staticmethod
     def position(page, territory):
         return page.evaluate("""i => {
-            const p = points.find(p => p.i === i), r = cv.getBoundingClientRect();
+            const p = points.find(p => p.i === i);
+            if(document.querySelector('#app').classList.contains('rotated') && matchMedia('(orientation:portrait)').matches)
+                return {x:innerWidth - p.y, y:p.x};
+            const r = cv.getBoundingClientRect();
             return {x:r.left + p.x, y:r.top + p.y};
         }""", territory)
 
@@ -72,6 +75,42 @@ class TouchDialogTests(unittest.TestCase):
                                      cancel["y"] + cancel["height"] / 2)
                 self.assertEqual(page.evaluate("view"), "play")
                 self.assertEqual(page.evaluate("[G.movesUsed,G.troops[49],G.troops[50]]"), [0, 10, 3])
+
+    def test_every_adjacent_pair_opens_and_stays_open(self):
+        for width, height in ((844, 390), (390, 844)):
+            page = self.new_page(width, height)
+            page.evaluate("G.players[0].reinf=0")
+            edges = page.evaluate("T.flatMap((t,i)=>t.nb.filter(j=>i<j).map(j=>[i,j]))")
+            failed = []
+            for i, j in edges:
+                page.evaluate("""([i,j]) => {
+                    G.owner.fill(0); G.troops.fill(9); G.movesUsed=0; G.fortified=false;
+                    if(view!=='play') close(); sel=-1; render();
+                }""", [i, j])
+                for k in (i, j):
+                    point = self.position(page, k)
+                    page.touchscreen.tap(point["x"], point["y"])
+                if page.evaluate("view") != "move":
+                    failed.append(page.evaluate("([i,j])=>[T[i].name,T[j].name]", [i, j]))
+                page.evaluate("if(view==='move') close()")
+            self.assertEqual(failed, [], f"viewport {width}x{height}: dialogs closed unexpectedly")
+
+    def test_pointer_click_without_fresh_press_is_ignored(self):
+        page = self.new_page()
+        page.evaluate("""() => {
+            G.owner.fill(0); G.troops.fill(9); G.players[0].reinf=0;
+            G.movesUsed=0; render(); move(48,50);
+        }""")
+        page.evaluate("""() => {
+            const cancel = document.querySelector('#panel .modal-actions button:last-child');
+            cancel.dispatchEvent(new MouseEvent('click', {bubbles:true, cancelable:true, detail:1}));
+        }""")
+        self.assertEqual(page.evaluate("view"), "move")
+        self.assertEqual(page.evaluate("G.movesUsed"), 0)
+        cancel = page.get_by_role("button", name="取消", exact=True).bounding_box()
+        page.touchscreen.tap(cancel["x"] + cancel["width"] / 2,
+                             cancel["y"] + cancel["height"] / 2)
+        self.assertEqual(page.evaluate("view"), "play")
 
     def test_touch_does_not_accidentally_confirm_transfer(self):
         page = self.new_page()

@@ -65,11 +65,11 @@ codegraph callers attack
 | 回合和调度 | `startTurn()`、`nextTurn()`、`schedule()`、`aiStep()`，约 228–308 行 | 增援只在回合开始计算；暂停、后台、继续、AI 定时器不能重复执行 |
 | AI 策略与难度 | `DIFFICULTY_NAMES`、`aiThreat()`、`aiReserve()`、`aiStrategic()`、`aiDeploy()`、`aiAttack()`、`aiMove()`、`aiStep()` | `easy` / `standard` / `hard`；不改变 AI 的骰子、增援规则或初始总兵力；观察防守、夺洲和调兵上限 |
 | 玩家操作 | `tap()`、`deploy()`、`move()`、`transfer()`、`movesLeft()` | 选择己区后点敌区进攻、点相邻己区调兵；确认才消耗次数 |
-| 游戏界面和规则面板 | `modal()`、`close()`、`setup()`、`rules()`、`pause()`、`report()`、`$('supply').onclick` | 窄横屏时固定操作按钮，内容可独立滚动；当前回合快照不能误作下一回合估算 |
+| 游戏界面和规则面板 | `modal()`、`close()`、`modalPress`、`#veil` 捕获监听、`setup()`、`rules()`、`pause()`、`report()`、`$('supply').onclick` | 窄横屏时固定操作按钮，内容可独立滚动；当前回合快照不能误作下一回合估算；弹框按钮的指针点击必须有弹框打开后落在该按钮上的新 `pointerdown`，防止地图触摸的延迟或重复 `click` 误触取消/确认 |
 | 排名、大陆征服反馈 | `renderStandings()`、`conqueredContinent()`、`syncConquests()`、`clearConquests()` | 排名为透明、触控可穿透浮层；仅实际夺取后完整控制才提示，支持队列、重夺及奖励关闭 |
 | 硝烟 | `showBattleEffect()`、`positionBattleEffects()`、`clearBattleEffects()`、`#battle-effects` | 不阻挡触控；缩放时位置同步；遵守减少动态效果、后台/弹窗/新局清理 |
 | 渲染与点击命中 | `render()`、`draw()`、`hit()`、`local()`、`state()`、`scale()`，约 315–341 行 | Canvas 地图坐标、竖屏 CSS 旋转、设备像素比、缩放平移和 `points` 的屏幕坐标须一致 |
-| 长按/手势 | `beginHold()`、`cancelHold()`、`cancelPointers()`、`pendingTap`、`cv.onpointer*`、`cv.onclick`，约 333–348 行 | 轻点一次、长按连续；**点击在 `click` 时生效，不能在 `pointerup` 中立即打开弹框**，否则浏览器的后续合成 `click` 会命中新弹框的“取消”按钮；拖动、第二指、取消、后台都须清除待定点击并停止增援 |
+| 长按/手势 | `beginHold()`、`cancelHold()`、`cancelPointers()`、`pendingTap`、`cv.onpointer*`、`cv.onclick`，约 333–348 行 | 轻点一次、长按连续；**点击在 `click` 时生效，不能在 `pointerup` 中立即打开弹框**，否则浏览器的后续合成 `click` 会命中新弹框的“取消”按钮；拖动、第二指、取消、后台都须清除待定点击并停止增援；弹框按钮另有 `modalPress` 新鲜按压校验，键盘 `detail===0` 不受影响 |
 | 游戏时长 | `elapsed()`、`clockText()`、`syncClock()`、`lifecycle()` | 活跃战局计时；暂停/后台停止；只保存累计毫秒，不保存 `performance.now()` 的锚点 |
 | 存档 | `save()`、`normalizeSettings()`、`$('continue').onclick` | `atlas-campaign-3`；兼容旧字段与原有进度；`render()` 本身会调用 `save()` |
 
@@ -115,7 +115,7 @@ node --check /tmp/world-front-check.js
 
 浏览器检查建议：横屏 `844×390` 和 `667×300`、桌面、竖屏旋转；确认首页、菜单按钮可见、64 区可点、排名不遮挡触摸、轻点/长按/缩放/拖动、战斗和动效。覆盖 1/2/3 次调兵、大陆加成开关、AI 难度、暂停/后台计时、旧存档和自动保存。涉及 AI 算法时应做有随机种子的多局对战，记录实际样本和结果，不凭主观描述声称胜率。
 
-**触屏弹框回归测试**：`tests/test_touch_dialog.py` 覆盖澳大利亚弹出调兵后不被幽灵点击取消、以及新弹框“确认调动”落点下存在领地时不误触确认。运行：
+**触屏弹框回归测试**：`tests/test_touch_dialog.py` 遍历全部 114 组相邻领土，在 844×390 与 390×844（自动旋转竖屏）验证调兵弹框均保持打开；同时覆盖澳大利亚取消、无新鲜按压的幽灵点击拦截，以及新弹框“确认调动”落点下存在领地时不误触确认。运行：
 
 ```bash
 # 在项目根目录；需要 Python Playwright 和 Chrome（或设置 CHROME_EXECUTABLE）
@@ -148,4 +148,4 @@ cmp -s <(unzip -p app/build/outputs/apk/release/app-release.apk assets/index.htm
 - 改计时/手势/AI 时回归 Android 前后台、暂停、短按与长按、AI 定时器、1–3 次调兵与大陆奖励开关。动效要非阻塞、受控清理并遵守减少动态效果。
 - UI 与玩法改动后更新本文，并执行 `python3 tools/sync-codegraph.py` 同步 JS 镜像和 CodeGraph；变更 Android APK 时检查版本、诊断版本文案和最终 APK 内嵌资产。不要把聊天截图、生成镜像或历史 APK 当成当前源码。
 
-> 由 **Pi Agent** 使用 **deepseek/deepseek-v4.1-flash-1214（openrouter）** 生成 · 2026-12-26 10 CST
+> 由 **Pi Agent** 使用 **deepseek/deepseek-v4.1-flash-1214（openrouter）** 生成 · 2026-12-26 14 CST
