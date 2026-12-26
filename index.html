@@ -330,18 +330,21 @@ ctx.lineWidth=1.5;ctx.setLineDash([4,4]);for(const j of targets)line(points[sel]
 for(const p of points)line(p,{x:p.a,y:p.b},'#eaffffb0');ctx.textAlign='center';ctx.textBaseline='middle';ctx.font=`bold ${Math.round(r*1.38)}px Arial`;
 for(const {x,y,i} of points){const focus=sel===i,hit=targets.includes(i);ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fillStyle=focus?'#ffdb8c':'#071824';ctx.fill();ctx.strokeStyle=hit?'#ffedaa':focus?'white':COLORS[G.owner[i]];ctx.lineWidth=hit||focus?2.5:1.5;ctx.stroke();ctx.fillStyle=focus?'#0a1b26':'#fff';ctx.fillText(G.troops[i],x,y+.7,2*r-2)}}
 function hit(x,y){let best=15,i=-1;for(const p of points){const l=Math.hypot(p.x-x,p.y-y);if(l<best){best=l;i=p.i}}if(i>=0)return i;const a=Math.floor((x-rect.x)*W/rect.width),b=Math.floor((y-rect.y)*H/rect.height);return a>=0&&a<W&&b>=0&&b<H?M.tid[b*W+a]:-1}
-const fingers=new Map();let gesture,drag=false,hold=null;
+const fingers=new Map();let gesture,drag=false,hold=null,pendingTap=null;
 function cancelHold(){if(!hold)return;clearTimeout(hold.delay);clearInterval(hold.repeat);hold=null}
-function cancelPointers(){cancelHold();drag=true;for(const id of fingers.keys()){try{if(cv.hasPointerCapture(id))cv.releasePointerCapture(id)}catch{}}fingers.clear()}
+function cancelPointers(){pendingTap=null;cancelHold();drag=true;for(const id of fingers.keys()){try{if(cv.hasPointerCapture(id))cv.releasePointerCapture(id)}catch{}}fingers.clear()}
 window.addEventListener('orientationchange',cancelPointers);
 function beginHold(e,p){if(!G||view!=='play'||G.over||me().ai||!me().reinf||document.hidden||!pageActive||!appForeground)return;const i=hit(p.x,p.y);if(i<0||G.owner[i]!==G.turn)return;const h=hold={id:e.pointerId,x:p.x,y:p.y,i,started:false};h.delay=setTimeout(()=>{if(hold!==h||fingers.size!==1||view!=='play'||G.over||me().ai||!me().reinf||G.owner[i]!==G.turn||document.hidden||!pageActive||!appForeground)return cancelHold();h.started=true;drag=true;const step=()=>{if(hold!==h||view!=='play'||G.over||me().ai||!me().reinf||G.owner[i]!==G.turn||document.hidden||!pageActive||!appForeground)return cancelHold();deploy(i,1);notice='';render();if(!me().reinf)cancelHold()};step();if(hold===h)h.repeat=setInterval(step,90)},450)}
 cv.addEventListener('contextmenu',e=>e.preventDefault());
 function local(e){const b=cv.getBoundingClientRect();return !matchMedia('(orientation:portrait)').matches?{x:e.clientX-b.left,y:e.clientY-b.top}:{x:e.clientY-b.top,y:b.right-e.clientX}}
 function state(){const [a,b=a]=fingers.values();return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,len:Math.hypot(a.x-b.x,a.y-b.y)||1,px,py,zoom}}
 function scale(origin,p,z){zoom=clamp(z,1,5);const cx=cv.clientWidth/2,cy=cv.clientHeight/2;px=p.x-cx-(origin.x-cx-origin.px)*zoom/origin.zoom;py=p.y-cy-(origin.y-cy-origin.py)*zoom/origin.zoom;if(zoom===1)px=py=0;draw()}
-cv.onpointerdown=e=>{if(e.button!==0)return;cv.setPointerCapture(e.pointerId);const p=local(e);fingers.set(e.pointerId,p);if(fingers.size>1){cancelHold();drag=true}else{drag=false;beginHold(e,p)}gesture=state()};
+cv.onpointerdown=e=>{if(e.button!==0)return;pendingTap=null;cv.setPointerCapture(e.pointerId);const p=local(e);fingers.set(e.pointerId,p);if(fingers.size>1){cancelHold();drag=true}else{drag=false;beginHold(e,p)}gesture=state()};
 cv.onpointermove=e=>{if(!fingers.has(e.pointerId))return;const point=local(e);fingers.set(e.pointerId,point);if(hold&&hold.id===e.pointerId&&Math.hypot(point.x-hold.x,point.y-hold.y)>7){cancelHold();drag=true}const p=state();if(Math.hypot(p.x-gesture.x,p.y-gesture.y)>7){cancelHold();drag=true}if(drag)scale(gesture,p,gesture.zoom*p.len/gesture.len)};
-cv.onpointerup=cv.onpointercancel=cv.onlostpointercapture=e=>{if(!fingers.delete(e.pointerId))return;const started=hold&&hold.id===e.pointerId&&hold.started;cancelHold();if(fingers.size)gesture=state();else if(!drag&&!started&&e.type==='pointerup'&&view==='play'&&!document.hidden&&pageActive&&appForeground){const p=local(e);tap(hit(p.x,p.y))}};
+// Activate a tap on its click, not pointerup: a dialog opened during pointerup
+// can otherwise receive the browser's subsequent synthetic click (e.g. Cancel).
+cv.onpointerup=cv.onpointercancel=cv.onlostpointercapture=e=>{if(!fingers.delete(e.pointerId))return;const started=hold&&hold.id===e.pointerId&&hold.started;cancelHold();if(fingers.size)gesture=state();else if(!drag&&!started&&e.type==='pointerup'&&view==='play'&&!document.hidden&&pageActive&&appForeground)pendingTap=local(e)};
+cv.onclick=()=>{const p=pendingTap;pendingTap=null;if(p&&view==='play'&&!document.hidden&&pageActive&&appForeground)tap(hit(p.x,p.y))};
 cv.onwheel=e=>{cancelHold();drag=true;e.preventDefault();const p=local(e);scale({...p,px,py,zoom},p,zoom*Math.exp(-e.deltaY*.002))};new ResizeObserver(draw).observe(cv);
 document.onkeydown=e=>{if(e.key!=='Escape')return;if(view==='play')pause();else if(['rules','move','setup','report','pause','supply'].includes(view))$('panel').querySelectorAll('button')[view==='move'?2:0].click()};
 </script></html>
