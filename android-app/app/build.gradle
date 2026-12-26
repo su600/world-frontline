@@ -1,0 +1,48 @@
+plugins { id 'com.android.application' }
+
+def signingInfo = new Properties()
+def signingFile = rootProject.file('signing.properties')
+if (signingFile.exists()) {
+    signingFile.withInputStream { signingInfo.load(it) }
+}
+
+def copyGame = tasks.register('copyGame', Copy) {
+    from rootProject.file('../index.html')
+    into layout.buildDirectory.dir('generated/gameAssets')
+}
+
+android {
+    namespace 'cn.worldwar.game'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'cn.worldwar.game'
+        minSdk 26
+        targetSdk 35
+        versionCode 7
+        versionName '1.6'
+    }
+    sourceSets.main.assets.srcDir(layout.buildDirectory.dir('generated/gameAssets'))
+    signingConfigs {
+        release {
+            if (signingFile.exists()) {
+                storeFile rootProject.file(signingInfo['storeFile'])
+                storePassword signingInfo['storePassword']
+                keyAlias signingInfo['keyAlias']
+                keyPassword signingInfo['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.named('preBuild').configure { dependsOn copyGame }

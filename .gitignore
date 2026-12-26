@@ -1,0 +1,31 @@
+# Android SDK, Gradle and build output
+.gradle/
+**/build/
+local.properties
+
+# Signing material and private local configuration
+signing.properties
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.key
+*.pem
+.env
+.env.*
+
+# Releases are attached to GitHub Releases, not committed
+*.apk
+*.aab
+
+# Local code index; the generated JS projection is tracked for navigation
+.codegraph/
+__pycache__/
+*.py[cod]
+
+# Old locally generated screenshots
+/首页.png
+/战局.png
+
+.DS_Store
+*.log
