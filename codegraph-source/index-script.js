@@ -130,7 +130,7 @@ function addLog(s) {
   G.log.push(s); if (G.log.length > 300) G.log.shift();
 }
 function countOf(pi) { let c = 0; for (const o of G.owner) if (o === pi) c++; return c; }
-function reinfFor(pi) { return Math.max(3, Math.floor(countOf(pi) / 3)); }
+function reinfFor(pi) { return Math.max(5, Math.floor(countOf(pi) / 3)); }
 
 function recordSnapshot(){
  if(!G)return;
@@ -312,7 +312,7 @@ function setup(){
 }
 function enter(){view='play';$('home').hidden=$('veil').hidden=true;$('battle').hidden=$('battle').inert=false;$('app').classList.add('rotated');resetView();if(matchMedia('(pointer:coarse)').matches){try{Promise.resolve(document.documentElement.requestFullscreen?.()).then(()=>screen.orientation?.lock?.('landscape')).catch(()=>{})}catch{}}}
 $('start').onclick=setup;$('continue').onclick=()=>{applyMap(saved.mapId||'world');clearConquests();clockAnchor=null;G=saved;G.mapId=activeMapId;normalizeSettings();G.elapsedMs=Number.isFinite(G.elapsedMs)&&G.elapsedMs>=0?G.elapsedMs:0;speed=G.speed??260;if(!G.history.length)recordSnapshot();enter();syncClock();render();schedule()};
-function rules(){const back=view==='pause'?pause:close;modal('rules','作战指南',`<p>你的领土是薄荷绿。每回合先点己方领土逐个增兵，或一键自动部署。基础增援为领土数除以 3 向下取整，至少 3 兵。启用大陆奖励时，回合开始完整控制亚洲或非洲各 +2，其他大陆各 +1，大陆奖励合计最多 +3。点“兵源”查看大陆归属与控制情况。</p><p>选中有两兵以上的领土，点亮起的敌区进攻。双方按从大到小比较骰子，平局守方赢。再点可追击。点相邻友区可调兵，每回合上限可设为 1、2 或 3 次。</p><p>新战役可选择世界地图或大洲地图；大洲地图为单一战场，不计算大陆奖励。双指或滚轮缩放，拖动平移，点海面取消选择。占领全部 ${T.length} 块领土获胜。</p>`,[[['知道了',back,1]]])}
+function rules(){const back=view==='pause'?pause:close;modal('rules','作战指南',`<p>你的领土是薄荷绿。每回合先点己方领土逐个增兵，或一键自动部署。基础增援为领土数除以 3 向下取整，至少 5 兵。启用大陆奖励时，回合开始完整控制亚洲或非洲各 +2，其他大陆各 +1，大陆奖励合计最多 +3。点“兵源”查看大陆归属与控制情况。</p><p>选中有两兵以上的领土，点亮起的敌区进攻。双方按从大到小比较骰子，平局守方赢。再点可追击。点相邻友区可调兵，每回合上限可设为 1、2 或 3 次。</p><p>新战役可选择世界地图或大洲地图；大洲地图为单一战场，不计算大陆奖励。双指或滚轮缩放，拖动平移，点海面取消选择。占领全部 ${T.length} 块领土获胜。</p>`,[[['知道了',back,1]]])}
 $('rules').onclick=rules;
 function pause(){
  const info=MAP_CATALOG[G.mapId]||MAP_CATALOG.world,bonusSupported=info.bonusSupported!==false;
@@ -331,7 +331,7 @@ $('supply').onclick=()=>{
  const summary=known?`<p>回合开始：${snapshot.territories} 块 · 基础 ${snapshot.base} + 大陆 ${snapshot.bonus} = <b>${snapshot.total} 兵</b>（本回合已获得）</p><p>当时大陆奖励：${snapshot.enabled===true?'开启':snapshot.enabled===false?'关闭':'状态未记录'}；完整控制：${snapshot.continents.join('、')||'无'}${snapshot.enabled!==false&&snapshot.rawBonus>3?`；原加成 ${snapshot.rawBonus}，封顶为 3`:''}</p>`:`<p><b>本回合记录不可用</b>，旧存档不会补发。</p><p>按当前局势估算下次：基础 ${estimate.base} + 大陆 ${estimate.bonus} = <b>${estimate.total} 兵</b>；实际按下回合开始时重新计算。</p>`;
  const cards=CONTINENTS.map(c=>{const counts=G.players.map((player,i)=>c.ids.reduce((n,id)=>n+(G.owner[id]===i),0)),owner=counts.findIndex(n=>n===c.ids.length);return `<section class="continent"><h3>${c.name}${mapBonus?` · 全控 +${c.bonus}`:''}　<span>${owner<0?'尚无完整控制':G.players[owner].name+' 完整控制'}</span></h3><p>${G.players.map((player,i)=>`${player.name} ${counts[i]}/${c.ids.length}`).join('　')}</p><details><summary>领土编号与名称（${c.ids.length} 块，含当前归属）</summary><div class="territory-list">${c.ids.map(i=>`<span>${String(i+1).padStart(2,'0')} ${T[i].name}（${G.players[G.owner[i]].name}）</span>`).join('')}</div></details></section>`}).join('');
  const bonusParagraph=mapBonus?`大陆奖励设置：<b>${G.continentBonusEnabled?'开启':'关闭'}</b>；修改只影响之后开始的回合，不改变本回合增援。启用时亚洲、非洲各 +2，其他各 +1，合计每回合最多 +3。`:`本图为大洲地图，不计算大陆奖励；控制权变化仍会在该方下一回合开始时生效。`;
- modal('supply',`兵源说明 · ${info.name}`,`<div class="supply-summary"><p><b>${p.name}${p.ai?'（AI）':''}</b> · 当前领土 <b>${count} / ${T.length}</b> · 待部署 <b>${p.reinf}</b> 兵</p><p>基础 = max(3, 向下取整(领土数 ÷ 3))</p>${summary}</div><p>${bonusParagraph}以下为<b>当前局势</b>。</p>${cards}`,[[['返回战局',close,1]]]);
+ modal('supply',`兵源说明 · ${info.name}`,`<div class="supply-summary"><p><b>${p.name}${p.ai?'（AI）':''}</b> · 当前领土 <b>${count} / ${T.length}</b> · 待部署 <b>${p.reinf}</b> 兵</p><p>基础 = max(5, 向下取整(领土数 ÷ 3))</p>${summary}</div><p>${bonusParagraph}以下为<b>当前局势</b>。</p>${cards}`,[[['返回战局',close,1]]]);
 };
 function report(){modal('report','势力排行',`<p>地图：<b>${(MAP_CATALOG[G.mapId]||MAP_CATALOG.world).name}</b> · AI 难度：<b>${DIFFICULTY_NAMES[G.difficulty]||DIFFICULTY_NAMES.standard}</b></p>`+G.players.map((p,i)=>({p,n:countOf(i),t:G.troops.reduce((s,v,k)=>s+(G.owner[k]===i?v:0),0)})).sort((a,b)=>b.n-a.n).map(({p,n,t})=>`<div class="rank"><b><i class="dot" style="--c:${p.color}"></i>${p.name}</b><span>${n} 区　${t} 兵</span></div>`).join('')+'<p>近期战报</p><div id="logs">'+G.log.slice(-60).reverse().map(s=>`<div>${s}</div>`).join('')+'</div>',[[['返回',pause]]])}
 // Transient presentation state is deliberately not saved with the game.

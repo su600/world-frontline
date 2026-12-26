@@ -78,7 +78,7 @@ codegraph callers attack
 ### 主要规则与流程
 
 1. `setup()` 选择地图、模式、人数、AI 难度、调兵上限、大陆奖励 → 保存配置 → `applyMap(mapId)` → `enter()` → `newGame()` → `startTurn()`。世界地图为首次默认，之后沿用上次选择。
-2. 基础增援 `max(3, floor(领土数 / 3))`；若开启且回合开始时完整控制：亚洲、非洲各 +2，北美、南美、欧洲、大洋洲各 +1，**合计最多 +3**。开关变化只影响之后开始的回合。
+2. 基础增援 `max(5, floor(领土数 / 3))`；若开启且回合开始时完整控制：亚洲、非洲各 +2，北美、南美、欧洲、大洋洲各 +1，**合计最多 +3**。开关变化只影响之后开始的回合。
 3. 人类轻点/长按领土或用自动部署；AI 经 `schedule()` → `aiStep()` 决策部署、进攻、调兵和结束回合。普通调兵 1–3 次可配置，`movesUsed` 每势力回合重置。
 4. 进攻掷骰后 `attack()` 同步更新兵力/所有权 → 大陆提示/`checkElim()` → `render()`、`save()`；动画不应修改规则或遮挡交互。
 5. 大陆控制信息以 `CONTINENTS` 划分为游戏规则分组，不是精确的政治边界；大洲地图是单一大陆战场且不计算大陆奖励；变更地图后必须重算数据和归属，不能只改显示名称。
@@ -154,4 +154,4 @@ cmp -s <(unzip -p app/build/outputs/apk/release/app-release.apk assets/index.htm
 - 改计时/手势/AI 时回归 Android 前后台、暂停、短按与长按、AI 定时器、1–3 次调兵与大陆奖励开关。动效要非阻塞、受控清理并遵守减少动态效果。
 - UI 与玩法改动后更新本文，并执行 `python3 tools/sync-codegraph.py` 同步 JS 镜像和 CodeGraph；变更 Android APK 时检查版本、诊断版本文案和最终 APK 内嵌资产。不要把聊天截图、生成镜像或历史 APK 当成当前源码。
 
-> 由 **Pi Agent** 使用 **deepseek/deepseek-v4.1-flash-1214（openrouter）** 生成 · 2026-12-26 14 CST
+> 由 **Pi Agent** 使用 **deepseek/deepseek-v4.1-flash-1214（openrouter）** 生成 · 2026-12-26 20 CST

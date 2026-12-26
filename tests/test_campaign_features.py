@@ -189,6 +189,15 @@ class CampaignFeatureTests(unittest.TestCase):
         self.assertEqual(chart["lines"], 2)
         self.assertGreaterEqual(chart["labels"], 5)
 
+    def test_reinforcement_has_five_army_minimum(self):
+        page = self.new_page()
+        self.start_setup(page, map_id="world", players=2)
+        values = page.evaluate("""() => {
+            G.owner.fill(1);
+            return [1,12,17,18,21,24].map(n => { for(let i=0;i<n;i++) G.owner[i]=0; return reinfFor(0); });
+        }""")
+        self.assertEqual(values, [5, 5, 5, 6, 7, 8])
+
     def test_legacy_world_save_still_continues(self):
         page = self.new_page()
         self.start_setup(page, map_id="world", players=2)

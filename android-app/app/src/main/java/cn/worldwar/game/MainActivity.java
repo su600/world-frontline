@@ -201,7 +201,7 @@ public final class MainActivity extends Activity {
         report.append("设备：").append(Build.MANUFACTURER).append(" ").append(Build.MODEL)
                 .append("\nAndroid：").append(Build.VERSION.RELEASE)
                 .append("（API ").append(Build.VERSION.SDK_INT).append("）")
-                .append("\n应用版本：1.9（versionCode 10）")
+                .append("\n应用版本：1.10（versionCode 11）")
                 .append("\nWebView 提供程序：").append(webViewProvider());
 
         int padding = (int) (16 * getResources().getDisplayMetrics().density + 0.5f);
